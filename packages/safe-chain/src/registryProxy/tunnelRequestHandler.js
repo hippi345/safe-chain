@@ -71,6 +71,28 @@ function formatSocketError(err) {
 }
 
 /**
+ * @param {string} statusLine
+ * @returns {{ statusCode: number } | null}
+ */
+function parseHttpStatusLine(statusLine) {
+  const match = /^HTTP\/1\.(\d+) (\d{3})(?: .*)?$/.exec(statusLine);
+  if (!match) {
+    return null;
+  }
+  return { statusCode: Number.parseInt(match[2], 10) };
+}
+
+/**
+ * @param {string} response Raw bytes from upstream proxy after CONNECT.
+ * @returns {boolean}
+ */
+function isSuccessfulConnectResponse(response) {
+  const statusLine = response.split("\r\n", 1)[0];
+  const parsed = parseHttpStatusLine(statusLine);
+  return parsed !== null && parsed.statusCode === 200;
+}
+
+/**
  * @param {import("http").IncomingMessage} req
  * @param {import("http").ServerResponse} clientSocket
  * @param {Buffer} head
@@ -263,8 +285,7 @@ function tunnelRequestViaProxy(req, clientSocket, head, proxyUrl) {
   proxySocket.once("data", (data) => {
     const response = data.toString();
 
-    // Check if CONNECT succeeded (HTTP/1.1 200)
-    if (response.startsWith("HTTP/1.1 200")) {
+    if (isSuccessfulConnectResponse(response)) {
       if (clientSocket.destroyed || clientSocket.writableEnded) {
         proxySocket.destroy();
         return;

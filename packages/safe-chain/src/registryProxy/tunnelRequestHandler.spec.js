@@ -19,7 +19,12 @@ mock.module("net", {
 const { tunnelRequest } = await import("./tunnelRequestHandler.js");
 const { ui } = await import("../environment/userInteraction.js");
 
-async function createTunnel(t, viaProxy, closeBeforeConnect = false) {
+async function createTunnel(
+  t,
+  viaProxy,
+  closeBeforeConnect = false,
+  proxyConnectResponse = "HTTP/1.1 200 Connection Established\r\n\r\n"
+) {
   const originalProxy = process.env.HTTPS_PROXY;
   const originalLowerProxy = process.env.https_proxy;
   delete process.env.HTTPS_PROXY;
@@ -55,7 +60,7 @@ async function createTunnel(t, viaProxy, closeBeforeConnect = false) {
     process.env.HTTPS_PROXY = `http://proxy-user:proxy-secret@127.0.0.1:${upstream.address().port}`;
     upstream.on("connect", (_req, socket) => {
       if (closeBeforeConnect) socket.end();
-      else socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      else socket.write(proxyConnectResponse);
     });
   }
   proxy.on("connect", tunnelRequest);
@@ -102,6 +107,23 @@ async function createTunnel(t, viaProxy, closeBeforeConnect = false) {
 for (const viaProxy of [false, true]) {
   describe(`tunnelRequest ${viaProxy ? "via proxy" : "direct"}`, () => {
     if (viaProxy) {
+      it("accepts HTTP/1.0 200 CONNECT responses from upstream proxy", { timeout: 3000 }, async (t) => {
+        const { client, remote, errors, clientClosed, remoteClosed } =
+          await createTunnel(
+            t,
+            true,
+            false,
+            "HTTP/1.0 200 Connection established\r\n\r\n"
+          );
+        client.on("end", () => client.end());
+        remote.write("tunnel ok");
+        const data = once(client, "data");
+        assert.equal((await data)[0].toString(), "tunnel ok");
+        assert.equal(errors.mock.callCount(), 0);
+        client.destroy();
+        await Promise.all([clientClosed, remoteClosed]);
+      });
+
       it("returns 502 when the proxy sends FIN before replying to CONNECT", { timeout: 3000 }, async (t) => {
         const { client, outgoing, errors, clientClosed, remoteClosed } =
           await createTunnel(t, true, true);
